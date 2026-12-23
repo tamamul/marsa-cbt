@@ -106,6 +106,7 @@ async fn write(db: &SqlitePool, s: &Student, password_hash: Option<String>) -> R
             .bind(&s.username).bind(&password_hash).bind(user_id).execute(&mut *tx).await?;
         if password_hash.is_some() {
             sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM api_tokens WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
         }
     }
     tx.commit().await
