@@ -1,0 +1,20 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Siswa - MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a></nav></aside>
+<main><h1>{% if item.id == 0 %}Tambah siswa{% else %}Edit siswa{% endif %}</h1>
+<p role="alert">{{ message }}</p>
+<form method="post" action="/admin/siswa{% if item.id != 0 %}/{{ item.id }}{% endif %}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>NIS<input name="nis" value="{{ item.nis }}" maxlength="30" required></label>
+<label>Nama<input name="name" value="{{ item.name }}" maxlength="100" required></label>
+<label>Kelas<input name="class" value="{{ item.class }}" maxlength="30" required></label>
+<label>Username<input name="username" value="{{ item.username }}" minlength="3" maxlength="64" required autocomplete="off"></label>
+<label>Password {% if item.id != 0 %}(kosongkan jika tidak diubah){% endif %}<input type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" {% if item.id == 0 %}required{% endif %}></label>
+<button>Simpan siswa</button></form>
+<h2>Daftar siswa</h2>
+<form method="get" action="/admin/siswa"><label>Cari nama, NIS, atau kelas<input name="q" value="{{ q }}"></label><button>Cari</button></form>
+<div class="scroll"><table><tr><th>NIS</th><th>Nama</th><th>Kelas</th><th>Username</th><th>Aksi</th></tr>
+{% for s in rows %}<tr><td>{{ s.nis }}</td><td>{{ s.name }}</td><td>{{ s.class }}</td><td>{{ s.username }}</td><td>
+<a href="/admin/siswa/{{ s.id }}">Edit</a>
+<form method="post" action="/admin/siswa/{{ s.id }}/hapus" onsubmit="return confirm('Hapus siswa ini?')"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Hapus</button></form></td></tr>
+{% else %}<tr><td colspan="5">Tidak ada siswa.</td></tr>{% endfor %}
+</table></div></main></div></body></html>

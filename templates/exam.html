@@ -1,0 +1,13 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ujian - MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><strong>Sisa waktu <span id="waktu"></span></strong><br><span id="status" role="status">Tersimpan</span></header>
+<main class="exam" data-sisa="{{ remaining }}" data-url="/siswa/ujian/{{ id }}/jawab">
+{% for q in questions %}<section class="soal"><h2>Soal {{ loop.index }}</h2><p>{{ q.body }}</p>
+{% match q.image_path %}{% when Some with (img) %}<img src="/gambar/{{ img }}" alt="Gambar soal">{% when None %}{% endmatch %}
+<label><input type="radio" name="{{ q.id }}" value="A" {% if q.answer == "A" %}checked{% endif %}><span>A. {{ q.option_a }}{% match q.image_a %}{% when Some with (img) %}<img src="/gambar/{{ img }}" alt="Pilihan A">{% when None %}{% endmatch %}</span></label>
+<label><input type="radio" name="{{ q.id }}" value="B" {% if q.answer == "B" %}checked{% endif %}><span>B. {{ q.option_b }}{% match q.image_b %}{% when Some with (img) %}<img src="/gambar/{{ img }}" alt="Pilihan B">{% when None %}{% endmatch %}</span></label>
+<label><input type="radio" name="{{ q.id }}" value="C" {% if q.answer == "C" %}checked{% endif %}><span>C. {{ q.option_c }}{% match q.image_c %}{% when Some with (img) %}<img src="/gambar/{{ img }}" alt="Pilihan C">{% when None %}{% endmatch %}</span></label>
+<label><input type="radio" name="{{ q.id }}" value="D" {% if q.answer == "D" %}checked{% endif %}><span>D. {{ q.option_d }}{% match q.image_d %}{% when Some with (img) %}<img src="/gambar/{{ img }}" alt="Pilihan D">{% when None %}{% endmatch %}</span></label></section>{% endfor %}
+<button id="prev" type="button">Sebelumnya</button><button id="next" type="button">Berikutnya</button>
+<div id="nomor"></div>
+<form id="selesai" method="post" action="/siswa/ujian/{{ id }}/selesai"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Kirim jawaban</button></form>
+</main><script src="/exam.js"></script></body></html>

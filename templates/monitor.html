@@ -1,0 +1,10 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MARSA CBT</title><link rel="stylesheet" href="/style.css"><meta http-equiv="refresh" content="20"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a></nav></aside><main><h1>Monitor ujian</h1><form method="get">
+<label>Ujian<select name="ujian">{% for e in exams %}<option value="{{ e.0 }}" {% if e.2 %}selected{% endif %}>{{ e.1 }}</option>{% endfor %}</select></label>
+<label>Kelas<select name="kelas"><option value="">Semua kelas</option>{% for c in classes %}<option {% if c.1 %}selected{% endif %}>{{ c.0 }}</option>{% endfor %}</select></label>
+<label>Status<select name="status"><option value="">Semua status</option>{% for s in statuses %}<option {% if s.1 %}selected{% endif %}>{{ s.0 }}</option>{% endfor %}</select></label>
+<button>Tampilkan</button></form>
+<p><strong>Belum {{ belum }}, sedang {{ sedang }}, selesai {{ selesai }}</strong>. Diperbarui otomatis tiap 20 detik.</p>
+<div class="scroll"><table><tr><th>Nama</th><th>Kelas</th><th>Status</th><th>Terjawab</th></tr>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.class }}</td><td>{{ r.status }}</td><td>{{ r.answered }}</td></tr>{% endfor %}
+</table></div></main></div></body></html>

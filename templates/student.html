@@ -1,0 +1,6 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><strong>MARSA CBT</strong><br>SMK Ma'arif 9 Kebumen</header><main class="exam"><h1>Halo, {{ name }}</h1>
+{% for e in exams %}<section><h2>{{ e.name }}</h2><p>{{ e.duration_minutes }} menit</p>
+{% if e.done %}<p>Sudah dikerjakan.</p>{% else %}<form method="post" action="/siswa/ujian/{{ e.id }}/mulai"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Kerjakan</button></form>{% endif %}</section>
+{% else %}<p>Belum ada ujian yang tersedia. Muat ulang halaman saat jadwal dimulai.</p>{% endfor %}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Keluar</button></form></main></body></html>

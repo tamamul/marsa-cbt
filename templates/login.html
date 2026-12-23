@@ -1,0 +1,8 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><strong>MARSA CBT</strong><br>SMK Ma'arif 9 Kebumen</header>
+<main class="box"><h1>Masuk</h1>
+<p role="alert">{{ error }}</p>
+<form method="post" action="/login"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Username<input name="username" maxlength="64" required autocomplete="username"></label>
+<label>Password<input type="password" name="password" maxlength="128" required autocomplete="current-password"></label>
+<button>Masuk</button></form></main></body></html>

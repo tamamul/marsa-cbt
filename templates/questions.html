@@ -1,0 +1,20 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bank Soal - MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a></nav></aside>
+<main><h1>{% if item.id == 0 %}Tambah soal{% else %}Edit soal{% endif %}</h1><p role="alert">{{ message }}</p>
+<form method="post" enctype="multipart/form-data" action="/admin/soal{% if item.id != 0 %}/{{ item.id }}{% endif %}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Pertanyaan<textarea name="body" rows="4" required>{{ item.body }}</textarea></label>
+<label>Pilihan A<textarea name="option_a">{{ item.option_a }}</textarea></label>{% match item.image_a %}{% when Some with (p) %}<img src="/gambar/{{ p }}" alt=""><label><input type="checkbox" name="remove_image_a" value="1">Hapus gambar A</label>{% when None %}{% endmatch %}<label>Gambar A (opsional)<input type="file" name="image_a" accept="image/*"></label>
+<label>Pilihan B<textarea name="option_b">{{ item.option_b }}</textarea></label>{% match item.image_b %}{% when Some with (p) %}<img src="/gambar/{{ p }}" alt=""><label><input type="checkbox" name="remove_image_b" value="1">Hapus gambar B</label>{% when None %}{% endmatch %}<label>Gambar B (opsional)<input type="file" name="image_b" accept="image/*"></label>
+<label>Pilihan C<textarea name="option_c">{{ item.option_c }}</textarea></label>{% match item.image_c %}{% when Some with (p) %}<img src="/gambar/{{ p }}" alt=""><label><input type="checkbox" name="remove_image_c" value="1">Hapus gambar C</label>{% when None %}{% endmatch %}<label>Gambar C (opsional)<input type="file" name="image_c" accept="image/*"></label>
+<label>Pilihan D<textarea name="option_d">{{ item.option_d }}</textarea></label>{% match item.image_d %}{% when Some with (p) %}<img src="/gambar/{{ p }}" alt=""><label><input type="checkbox" name="remove_image_d" value="1">Hapus gambar D</label>{% when None %}{% endmatch %}<label>Gambar D (opsional)<input type="file" name="image_d" accept="image/*"></label>
+<label>Kunci jawaban<select name="answer_key" required>
+<option {% if item.answer_key == "A" %}selected{% endif %}>A</option><option {% if item.answer_key == "B" %}selected{% endif %}>B</option><option {% if item.answer_key == "C" %}selected{% endif %}>C</option><option {% if item.answer_key == "D" %}selected{% endif %}>D</option></select></label>
+<label>Bobot nilai<input type="number" name="weight" min="0.1" max="100" step="0.1" value="{{ item.weight }}" required></label>
+{% match item.image_path %}{% when Some with (p) %}<img src="/gambar/{{ p }}" alt="Gambar soal"><label><input type="checkbox" name="remove_image" value="1">Hapus gambar</label>{% when None %}{% endmatch %}
+<label>Gambar (opsional; PNG, JPG, atau WEBP, maksimal 2 MB)<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>
+<button>Simpan soal</button></form>
+<h2>Daftar soal</h2><div class="scroll"><table><tr><th>Pertanyaan</th><th>Kunci</th><th>Bobot</th><th>Aksi</th></tr>
+{% for s in rows %}<tr><td>{{ s.body }}</td><td>{{ s.answer_key }}</td><td>{{ s.weight }}</td><td><a href="/admin/soal/{{ s.id }}">Edit</a>
+<form method="post" action="/admin/soal/{{ s.id }}/hapus" onsubmit="return confirm('Hapus soal ini?')"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Hapus</button></form></td></tr>
+{% else %}<tr><td colspan="4">Belum ada soal.</td></tr>{% endfor %}</table></div></main></div></body></html>

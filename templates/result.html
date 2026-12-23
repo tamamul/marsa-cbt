@@ -1,0 +1,7 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hasil - MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a></nav></aside><main><h1>{{ r.name }}</h1>
+<p>NIS {{ r.nis }}, kelas {{ r.class }}</p><p>{{ r.exam }}, mulai {{ r.started }} WIB</p>
+<p>Benar {{ r.correct_count }}, salah {{ r.wrong_count }}, nilai <strong>{{ r.score }}</strong>, waktu {{ r.minutes }} mnt {{ r.seconds }} dtk</p>
+<div class="scroll"><table><tr><th>No</th><th>Pertanyaan</th><th>Jawaban</th><th>Kunci</th><th>Hasil</th></tr>
+{% for d in details %}<tr><td>{{ d.position }}</td><td>{{ d.body }}</td><td>{{ d.answer }}</td><td>{{ d.answer_key }}</td><td>{% if d.answer == d.answer_key %}Benar{% else %}Salah{% endif %}</td></tr>{% endfor %}
+</table></div><p><a href="/admin/hasil">Kembali ke daftar hasil</a></p></main></div></body></html>

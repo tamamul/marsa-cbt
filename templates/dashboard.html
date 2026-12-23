@@ -1,0 +1,5 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a></nav><p>SMK Ma'arif 9 Kebumen</p><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Keluar</button></form></aside>
+<main><h1>Dashboard</h1><dl>
+{% for s in stats %}<div><dt>{{ s.0 }}</dt><dd>{{ s.1 }}</dd></div>{% endfor %}
+</dl></main></div></body></html>
