@@ -1,5 +1,6 @@
 mod api;
 mod exams;
+mod guru;
 mod hasil;
 mod pantau;
 mod questions;
@@ -65,7 +66,7 @@ async fn verify_login(db: &SqlitePool, username: &str, password: String) -> Resu
         if fails.get(&key).is_some_and(|(n, _)| *n >= 8) { return Ok(None); }
     }
     let user: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, password_hash, role FROM users WHERE username = ?")
+        sqlx::query_as("SELECT id, password_hash, CASE WHEN EXISTS(SELECT 1 FROM teachers g WHERE g.user_id = users.id) THEN 'guru' ELSE role END FROM users WHERE username = ?")
             .bind(username).fetch_optional(db).await?;
     let mut ok = None;
     if let Some((id, stored, role)) = user {
@@ -101,7 +102,7 @@ fn set_cookie(name: &str, value: &str, max_age: i64) -> String {
 /// (user_id, role, csrf) untuk sesi yang masih berlaku; waktu memakai jam server.
 async fn session(db: &SqlitePool, h: &HeaderMap) -> Result<Option<(i64, String, String)>, sqlx::Error> {
     let Some(t) = cookie(h, "session") else { return Ok(None) };
-    sqlx::query_as("SELECT u.id, u.role, s.csrf FROM sessions s JOIN users u ON u.id = s.user_id
+    sqlx::query_as("SELECT u.id, CASE WHEN EXISTS(SELECT 1 FROM teachers g WHERE g.user_id = u.id) THEN 'guru' ELSE u.role END, s.csrf FROM sessions s JOIN users u ON u.id = s.user_id
                     WHERE s.token = ? AND s.expires_at > unixepoch()")
         .bind(t).fetch_optional(db).await
 }
@@ -125,7 +126,7 @@ async fn login(State(db): State<SqlitePool>, h: HeaderMap, Form(f): Form<LoginFo
     let t = token();
     sqlx::query("INSERT INTO sessions VALUES (?, ?, ?, unixepoch() + 28800)")
         .bind(&t).bind(id).bind(token()).execute(&db).await?;
-    let to = if role == "admin" { "/admin" } else { "/siswa" };
+    let to = match role.as_str() { "admin" => "/admin", "guru" => "/admin/soal", _ => "/siswa" };
     Ok((AppendHeaders([(header::SET_COOKIE, set_cookie("session", &t, 28800))]), Redirect::to(to)).into_response())
 }
 
@@ -194,6 +195,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/logout", post(logout))
         .route("/admin", get(admin))
         .merge(api::routes())
+        .merge(guru::routes())
         .merge(ujian::routes())
         .merge(questions::routes())
         .merge(exams::routes())
