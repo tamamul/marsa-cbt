@@ -7,12 +7,15 @@
 <label>Durasi (menit)<input type="number" name="duration" min="1" max="600" value="{{ item.duration_minutes }}" required></label>
 <label>Mulai (WIB)<input type="datetime-local" name="starts" value="{{ item.starts }}" required></label>
 <label>Selesai (WIB)<input type="datetime-local" name="ends" value="{{ item.ends }}" required></label>
+<label>Token ujian (kosong = tanpa token, ketik AUTO untuk acak)<input name="token" value="{{ item.token }}" maxlength="12" autocomplete="off"></label>
+<label>Kelas peserta (pisahkan koma, kosong = semua kelas)<input name="classes" value="{{ item.classes }}"></label>
 <label><input type="checkbox" name="active" value="1" {% if item.is_active == 1 %}checked{% endif %}>Aktifkan ujian</label>
+
 <h2>Pilih soal</h2>
 {% for q in picks %}<p><label><input type="checkbox" name="question" value="{{ q.id }}" {% if q.selected %}checked{% endif %}>{{ q.body }}</label></p>
 {% else %}<p>Belum ada soal. Buat dulu di Bank Soal.</p>{% endfor %}
 <button>Simpan ujian</button></form>
-<h2>Daftar ujian</h2><div class="scroll"><table><tr><th>Nama</th><th>Mulai</th><th>Selesai</th><th>Menit</th><th>Status</th><th>Aksi</th></tr>
-{% for e in rows %}<tr><td>{{ e.name }}</td><td>{{ e.starts }}</td><td>{{ e.ends }}</td><td>{{ e.duration_minutes }}</td><td>{% if e.is_active == 1 %}Aktif{% else %}Nonaktif{% endif %}</td><td><a href="/admin/ujian/{{ e.id }}">Edit</a>
+<h2>Daftar ujian</h2><div class="scroll"><table><tr><th>Nama</th><th>Mulai</th><th>Selesai</th><th>Menit</th><th>Status</th><th>Token</th><th>Kelas</th><th>Aksi</th></tr>
+{% for e in rows %}<tr><td>{{ e.name }}</td><td>{{ e.starts }}</td><td>{{ e.ends }}</td><td>{{ e.duration_minutes }}</td><td>{% if e.is_active == 1 %}Aktif{% else %}Nonaktif{% endif %}</td><td>{{ e.token }}</td><td>{{ e.classes }}</td><td><a href="/admin/ujian/{{ e.id }}">Edit</a>
 <form method="post" action="/admin/ujian/{{ e.id }}/hapus" onsubmit="return confirm('Hapus ujian ini?')"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Hapus</button></form></td></tr>
-{% else %}<tr><td colspan="6">Belum ada ujian.</td></tr>{% endfor %}</table></div></main></div></body></html>
+{% else %}<tr><td colspan="8">Belum ada ujian.</td></tr>{% endfor %}</table></div></main></div></body></html>
