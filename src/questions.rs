@@ -166,12 +166,18 @@ async fn image(State(db): State<SqlitePool>, h: HeaderMap, Path(name): Path<Stri
         None => false,
     };
     if !allowed { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    send_image(&db, &name).await
+}
+
+/// Pemanggil wajib sudah memeriksa hak akses.
+pub(crate) async fn send_image(db: &SqlitePool, name: &str) -> Res {
     let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM questions q WHERE ? IN (q.image_path, q.image_a, q.image_b, q.image_c, q.image_d)")
-        .bind(&name).fetch_one(&db).await?;
+        .bind(name).fetch_one(db).await?;
     if known == 0 { return Ok(StatusCode::NOT_FOUND.into_response()); }
     let kind = match name.rsplit('.').next() { Some("png") => "image/png", Some("webp") => "image/webp", _ => "image/jpeg" };
     let bytes = tokio::fs::read(format!("{}/{name}", dir())).await?;
-    Ok(([(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
 }
 
 #[cfg(test)]
