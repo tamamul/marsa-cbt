@@ -84,16 +84,27 @@ async fn begin(db: &SqlitePool, student_id: i64, exam: i64) -> Result<(), sqlx::
     sqlx::query(&sql).bind(student_id).bind(exam).bind(student_id).execute(db).await.map(|_| ())
 }
 
-async fn start(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>, Form(f): Form<StartForm>) -> Res {
-    let (student_id, _, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
-    if csrf != f.csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
-    if !start_exam(&db, student_id, exam, &f.exam_token).await? {
-        return Ok(Html("Token ujian salah. <a href=\"/siswa\">Kembali</a>").into_response());
+async fn start(
+    State(db): State<SqlitePool>,
+    h: HeaderMap,
+    Path(exam): Path<i64>,
+    Form(f): Form<StartForm>,
+) -> Res {
+    let (student_id, _, csrf) = match student(&db, &h).await? {
+        Ok(s) => s,
+        Err(r) => return Ok(r),
+    };
+
+    if csrf != f.csrf {
+        return Ok(StatusCode::FORBIDDEN.into_response());
     }
-    Ok(Redirect::to(&format!("/siswa/ujian/{exam}")).into_response())
-    let (student_id, _, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
-    if csrf != f.csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
-    begin(&db, student_id, exam).await?;
+
+    if !start_exam(&db, student_id, exam, &f.exam_token).await? {
+        return Ok(Html(
+            "Token ujian salah. <a href=\"/siswa\">Kembali</a>"
+        ).into_response());
+    }
+
     Ok(Redirect::to(&format!("/siswa/ujian/{exam}")).into_response())
 }
 
