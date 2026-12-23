@@ -1,0 +1,30 @@
+name: Build MARSA CBT
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Docker
+        run: docker build -t marsa-cbt .
+
+      - name: Extract Binary
+        run: |
+          docker create --name extract marsa-cbt
+          docker cp extract:/usr/local/bin/marsa-cbt ./marsa-cbt
+          docker rm extract
+          chmod +x marsa-cbt
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: marsa-cbt-linux-amd64
+          path: marsa-cbt
