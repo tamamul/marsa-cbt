@@ -7,13 +7,34 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 #[derive(sqlx::FromRow, serde::Serialize)]
 pub(crate) struct Item { pub id: i64, pub name: String, pub duration_minutes: i64, pub done: bool, pub need_token: bool }
 /// Sengaja tanpa kunci jawaban dan bobot.
 #[derive(sqlx::FromRow, serde::Serialize)]
-pub(crate) struct Soal { id: i64, body: String, image_path: Option<String>, option_a: String, option_b: String, option_c: String, option_d: String, answer: String, image_a: Option<String>, image_b: Option<String>, image_c: Option<String>, image_d: Option<String> }
+pub(crate) struct Soal { id: i64, body: String, image_path: Option<String>, option_a: String, option_b: String, option_c: String, option_d: String, answer: String, image_a: Option<String>, image_b: Option<String>, image_c: Option<String>, image_d: Option<String>, #[sqlx(skip)] urutan: Vec<&'static str> }
+
+impl Soal {
+    /// (huruf tampil, nilai asli, teks, gambar, terpilih) sesuai urutan acak.
+    fn pilihan(&self) -> Vec<(&'static str, &'static str, &str, Option<&str>, bool)> {
+        self.urutan.iter().zip(["A", "B", "C", "D"]).map(|(&asli, huruf)| {
+            let (teks, gambar) = match asli {
+                "A" => (&self.option_a, &self.image_a),
+                "B" => (&self.option_b, &self.image_b),
+                "C" => (&self.option_c, &self.image_c),
+                _ => (&self.option_d, &self.image_d),
+            };
+            (huruf, asli, teks.as_str(), gambar.as_deref(), self.answer == asli)
+        }).collect()
+    }
+}
+
+/// Acak yang tetap sama untuk satu percobaan, sehingga tidak berubah saat dimuat ulang.
+fn kunci_acak(attempt: i64, question: i64, extra: &str) -> Vec<u8> {
+    Sha256::digest(format!("{attempt}:{question}:{extra}")).to_vec()
+}
 
 #[derive(Template)]
 #[template(path = "student.html")]
@@ -58,6 +79,7 @@ pub fn routes() -> Router<SqlitePool> {
         .route("/siswa/ujian/:id/mulai", post(start))
         .route("/siswa/ujian/:id/jawab", post(answer))
         .route("/siswa/ujian/:id/selesai", post(submit))
+        .route("/siswa/ujian/:id/pelanggaran", post(violation))
         .route("/exam.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], include_str!("exam.js")) }))
 }
 
@@ -116,13 +138,21 @@ pub(crate) async fn open(db: &SqlitePool, student_id: i64, exam: i64) -> Result<
 }
 
 pub(crate) async fn questions_for(db: &SqlitePool, attempt: i64, exam: i64) -> Result<Vec<Soal>, sqlx::Error> {
-    sqlx::query_as(
+    let mut soal: Vec<Soal> = sqlx::query_as(
         "SELECT q.id, q.body, q.image_path, q.option_a, q.option_b, q.option_c, q.option_d, q.image_a, q.image_b, q.image_c, q.image_d,
                 COALESCE(s.answer, '') AS answer
          FROM exam_questions e JOIN questions q ON q.id = e.question_id
          LEFT JOIN student_answers s ON s.question_id = q.id AND s.attempt_id = ?
          WHERE e.exam_id = ? ORDER BY e.position")
-        .bind(attempt).bind(exam).fetch_all(db).await
+        .bind(attempt).bind(exam).fetch_all(db).await?;
+    let acak: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM exam_shuffle WHERE exam_id = ?)")
+        .bind(exam).fetch_one(db).await?;
+    if acak { soal.sort_by_cached_key(|q| kunci_acak(attempt, q.id, "")); }
+    for q in &mut soal {
+        q.urutan = vec!["A", "B", "C", "D"];
+        if acak { q.urutan.sort_by_cached_key(|o| kunci_acak(attempt, q.id, o)); }
+    }
+    Ok(soal)
 }
 
 async fn show(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>) -> Res {
@@ -157,6 +187,26 @@ async fn answer(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64
     if !["A", "B", "C", "D"].contains(&f.answer.as_str()) { return Ok(StatusCode::BAD_REQUEST.into_response()); }
     let saved = save_answer(&db, student_id, exam, f.question, &f.answer).await?;
     Ok(if saved { StatusCode::NO_CONTENT } else { StatusCode::CONFLICT }.into_response())
+}
+
+/// Hanya tercatat untuk ujian yang masih berjalan; maksimal 200 per percobaan.
+pub(crate) async fn log_violation(db: &SqlitePool, student_id: i64, exam: i64, kind: &str) -> Result<(), sqlx::Error> {
+    let kind: String = kind.chars().take(40).collect();
+    sqlx::query(
+        "INSERT INTO violations (attempt_id, kind, at) SELECT a.id, ?, unixepoch() FROM exam_attempts a
+         WHERE a.student_id = ? AND a.exam_id = ? AND a.finished_at IS NULL
+           AND (SELECT COUNT(*) FROM violations v WHERE v.attempt_id = a.id) < 200")
+        .bind(kind).bind(student_id).bind(exam).execute(db).await.map(|_| ())
+}
+
+#[derive(serde::Deserialize)]
+struct Violation { csrf: String, jenis: String }
+
+async fn violation(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>, Form(f): Form<Violation>) -> Res {
+    let (student_id, _, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
+    if csrf != f.csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    log_violation(&db, student_id, exam, &f.jenis).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Menilai satu kali saja. UPDATE pertama mengunci data sehingga submit ganda tidak berpengaruh.
