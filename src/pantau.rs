@@ -38,8 +38,11 @@ async fn monitor(State(db): State<SqlitePool>, h: HeaderMap, Query(p): Query<Has
             CASE WHEN a.id IS NULL THEN 'Belum' WHEN a.finished_at IS NULL THEN 'Sedang' ELSE 'Selesai' END AS status,
             (SELECT COUNT(*) FROM student_answers x WHERE x.attempt_id = a.id) AS answered
          FROM students s LEFT JOIN exam_attempts a ON a.student_id = s.id AND a.exam_id = ?
-         WHERE ? = '' OR s.class = ? ORDER BY s.class, s.name")
-        .bind(exam).bind(&kelas).bind(&kelas).fetch_all(&db).await?;
+         WHERE (? = '' OR s.class = ?)
+           AND (NOT EXISTS(SELECT 1 FROM exam_classes c WHERE c.exam_id = ?)
+                OR s.class COLLATE NOCASE IN (SELECT class FROM exam_classes WHERE exam_id = ?))
+         ORDER BY s.class, s.name")
+        .bind(exam).bind(&kelas).bind(&kelas).bind(exam).bind(exam).fetch_all(&db).await?;
     let count = |v: &str| rows.iter().filter(|r| r.status == v).count();
     let (belum, sedang, selesai) = (count("Belum"), count("Sedang"), count("Selesai"));
     if !status.is_empty() { rows.retain(|r| r.status == status); }
