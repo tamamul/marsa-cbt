@@ -9,11 +9,11 @@ use axum::{
 };
 use sqlx::SqlitePool;
 
-#[derive(sqlx::FromRow)]
-struct Item { id: i64, name: String, duration_minutes: i64, done: bool }
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub(crate) struct Item { pub id: i64, pub name: String, pub duration_minutes: i64, pub done: bool, pub need_token: bool }
 /// Sengaja tanpa kunci jawaban dan bobot.
-#[derive(sqlx::FromRow)]
-struct Soal { id: i64, body: String, image_path: Option<String>, option_a: String, option_b: String, option_c: String, option_d: String, answer: String, image_a: Option<String>, image_b: Option<String>, image_c: Option<String>, image_d: Option<String> }
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub(crate) struct Soal { id: i64, body: String, image_path: Option<String>, option_a: String, option_b: String, option_c: String, option_d: String, answer: String, image_a: Option<String>, image_b: Option<String>, image_c: Option<String>, image_d: Option<String> }
 
 #[derive(Template)]
 #[template(path = "student.html")]
@@ -24,6 +24,32 @@ struct ExamPage { csrf: String, id: i64, remaining: i64, questions: Vec<Soal> }
 
 #[derive(serde::Deserialize)]
 struct Answer { csrf: String, question: i64, answer: String }
+#[derive(serde::Deserialize)]
+struct StartForm { csrf: String, #[serde(default)] exam_token: String }
+
+/// Ujian `e` berlaku untuk siswa ini (tanpa daftar kelas = semua kelas).
+const FOR_CLASS: &str = "(NOT EXISTS(SELECT 1 FROM exam_classes c WHERE c.exam_id = e.id)
+    OR EXISTS(SELECT 1 FROM exam_classes c JOIN students st ON c.class = st.class WHERE c.exam_id = e.id AND st.id = ?))";
+
+pub(crate) async fn exams_for(db: &SqlitePool, student_id: i64) -> Result<Vec<Item>, sqlx::Error> {
+    let sql = format!(
+        "SELECT e.id, e.name, e.duration_minutes, a.finished_at IS NOT NULL AS done,
+                a.id IS NULL AND EXISTS(SELECT 1 FROM exam_tokens t WHERE t.exam_id = e.id) AS need_token
+         FROM exams e LEFT JOIN exam_attempts a ON a.exam_id = e.id AND a.student_id = ?
+         WHERE e.is_active = 1 AND unixepoch() >= e.starts_at AND unixepoch() < e.ends_at AND {FOR_CLASS}
+         ORDER BY e.starts_at");
+    sqlx::query_as(&sql).bind(student_id).bind(student_id).fetch_all(db).await
+}
+
+/// false jika token salah. Melanjutkan ujian yang sudah dimulai tidak butuh token.
+pub(crate) async fn start_exam(db: &SqlitePool, student_id: i64, exam: i64, input: &str) -> Result<bool, sqlx::Error> {
+    if open(db, student_id, exam).await?.is_some() { return Ok(true); }
+    let token: Option<String> = sqlx::query_scalar("SELECT token FROM exam_tokens WHERE exam_id = ?")
+        .bind(exam).fetch_optional(db).await?;
+    if token.is_some_and(|t| !t.eq_ignore_ascii_case(input.trim())) { return Ok(false); }
+    begin(db, student_id, exam).await?;
+    Ok(true)
+}
 
 pub fn routes() -> Router<SqlitePool> {
     Router::new()
@@ -46,23 +72,25 @@ async fn student(db: &SqlitePool, h: &HeaderMap) -> Result<Result<(i64, String, 
 
 async fn list(State(db): State<SqlitePool>, h: HeaderMap) -> Res {
     let (student_id, name, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
-    let exams = sqlx::query_as(
-        "SELECT e.id, e.name, e.duration_minutes, a.finished_at IS NOT NULL AS done FROM exams e
-         LEFT JOIN exam_attempts a ON a.exam_id = e.id AND a.student_id = ?
-         WHERE e.is_active = 1 AND unixepoch() >= e.starts_at AND unixepoch() < e.ends_at ORDER BY e.starts_at")
-        .bind(student_id).fetch_all(&db).await?;
+    let exams = exams_for(&db, student_id).await?;
     Ok(Html(ListPage { csrf, name, exams }.render()?).into_response())
 }
 
 async fn begin(db: &SqlitePool, student_id: i64, exam: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let sql = format!(
         "INSERT OR IGNORE INTO exam_attempts (exam_id, student_id, started_at, deadline_at)
-         SELECT id, ?, unixepoch(), MIN(unixepoch() + duration_minutes * 60, ends_at) FROM exams
-         WHERE id = ? AND is_active = 1 AND unixepoch() >= starts_at AND unixepoch() < ends_at")
-        .bind(student_id).bind(exam).execute(db).await.map(|_| ())
+         SELECT e.id, ?, unixepoch(), MIN(unixepoch() + e.duration_minutes * 60, e.ends_at) FROM exams e
+         WHERE e.id = ? AND e.is_active = 1 AND unixepoch() >= e.starts_at AND unixepoch() < e.ends_at AND {FOR_CLASS}");
+    sqlx::query(&sql).bind(student_id).bind(exam).bind(student_id).execute(db).await.map(|_| ())
 }
 
-async fn start(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>, Form(f): Form<CsrfForm>) -> Res {
+async fn start(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>, Form(f): Form<StartForm>) -> Res {
+    let (student_id, _, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
+    if csrf != f.csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    if !start_exam(&db, student_id, exam, &f.exam_token).await? {
+        return Ok(Html("Token ujian salah. <a href=\"/siswa\">Kembali</a>").into_response());
+    }
+    Ok(Redirect::to(&format!("/siswa/ujian/{exam}")).into_response())
     let (student_id, _, csrf) = match student(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
     if csrf != f.csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
     begin(&db, student_id, exam).await?;
@@ -70,10 +98,20 @@ async fn start(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>
 }
 
 /// (attempt_id, sisa detik) untuk percobaan yang belum selesai milik siswa ini.
-async fn open(db: &SqlitePool, student_id: i64, exam: i64) -> Result<Option<(i64, i64)>, sqlx::Error> {
+pub(crate) async fn open(db: &SqlitePool, student_id: i64, exam: i64) -> Result<Option<(i64, i64)>, sqlx::Error> {
     sqlx::query_as("SELECT id, deadline_at - unixepoch() FROM exam_attempts
                     WHERE student_id = ? AND exam_id = ? AND finished_at IS NULL")
         .bind(student_id).bind(exam).fetch_optional(db).await
+}
+
+pub(crate) async fn questions_for(db: &SqlitePool, attempt: i64, exam: i64) -> Result<Vec<Soal>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT q.id, q.body, q.image_path, q.option_a, q.option_b, q.option_c, q.option_d, q.image_a, q.image_b, q.image_c, q.image_d,
+                COALESCE(s.answer, '') AS answer
+         FROM exam_questions e JOIN questions q ON q.id = e.question_id
+         LEFT JOIN student_answers s ON s.question_id = q.id AND s.attempt_id = ?
+         WHERE e.exam_id = ? ORDER BY e.position")
+        .bind(attempt).bind(exam).fetch_all(db).await
 }
 
 async fn show(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>) -> Res {
@@ -85,18 +123,12 @@ async fn show(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64>)
         finish(&db, attempt).await?;
         return Ok(Redirect::to("/siswa").into_response());
     }
-    let questions = sqlx::query_as(
-        "SELECT q.id, q.body, q.image_path, q.option_a, q.option_b, q.option_c, q.option_d, q.image_a, q.image_b, q.image_c, q.image_d,
-                COALESCE(s.answer, '') AS answer
-         FROM exam_questions e JOIN questions q ON q.id = e.question_id
-         LEFT JOIN student_answers s ON s.question_id = q.id AND s.attempt_id = ?
-         WHERE e.exam_id = ? ORDER BY e.position")
-        .bind(attempt).bind(exam).fetch_all(&db).await?;
+    let questions = questions_for(&db, attempt, exam).await?;
     let html = ExamPage { csrf, id: exam, remaining, questions }.render()?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response())
 }
 
-async fn save_answer(db: &SqlitePool, student_id: i64, exam: i64, question: i64, answer: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn save_answer(db: &SqlitePool, student_id: i64, exam: i64, question: i64, answer: &str) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "INSERT INTO student_answers (attempt_id, question_id, answer, saved_at)
          SELECT a.id, e.question_id, ?, unixepoch() FROM exam_attempts a
@@ -117,7 +149,7 @@ async fn answer(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64
 }
 
 /// Menilai satu kali saja. UPDATE pertama mengunci data sehingga submit ganda tidak berpengaruh.
-async fn finish(db: &SqlitePool, attempt: i64) -> Result<bool, sqlx::Error> {
+pub(crate) async fn finish(db: &SqlitePool, attempt: i64) -> Result<bool, sqlx::Error> {
     let mut tx = db.begin().await?;
     let locked = sqlx::query("UPDATE exam_attempts SET finished_at = MIN(unixepoch(), deadline_at) WHERE id = ? AND finished_at IS NULL")
         .bind(attempt).execute(&mut *tx).await?;
@@ -143,6 +175,7 @@ async fn submit(State(db): State<SqlitePool>, h: HeaderMap, Path(exam): Path<i64
 }
 
 async fn expire(db: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM api_tokens WHERE expires_at <= unixepoch()").execute(db).await?;
     let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM exam_attempts WHERE finished_at IS NULL AND deadline_at <= unixepoch()")
         .fetch_all(db).await?;
     for id in ids { finish(db, id).await?; }
