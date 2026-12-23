@@ -1,3 +1,4 @@
+mod api;
 mod exams;
 mod hasil;
 mod pantau;
@@ -13,8 +14,8 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use sqlx::{sqlite::{SqliteConnectOptions, SqliteJournalMode}, SqlitePool};
-use std::{env, str::FromStr};
+use sqlx::{sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous}, SqlitePool};
+use std::{collections::HashMap, env, str::FromStr, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 
 type Res = Result<Response, AppError>;
 struct AppError(String);
@@ -48,6 +49,44 @@ fn hash(password: &str) -> Result<String, String> {
     Argon2::default().hash_password(password.as_bytes(), &salt)
         .map(|h| h.to_string()).map_err(|e| e.to_string())
 }
+/// Argon2 memakai ~19 MB per proses; dibatasi agar ratusan login serentak tidak menghabiskan RAM.
+static HASH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+/// username -> (jumlah gagal, waktu gagal terakhir)
+static FAILS: LazyLock<Mutex<HashMap<String, (u32, Instant)>>> = LazyLock::new(Default::default);
+
+/// (user_id, role) jika benar. 8x gagal = username dikunci 1 menit.
+async fn verify_login(db: &SqlitePool, username: &str, password: String) -> Result<Option<(i64, String)>, AppError> {
+    let username = username.trim();
+    if username.len() > 64 || password.len() > 128 { return Ok(None); }
+    let key = username.to_lowercase();
+    {
+        let mut fails = FAILS.lock().unwrap();
+        fails.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(60));
+        if fails.get(&key).is_some_and(|(n, _)| *n >= 8) { return Ok(None); }
+    }
+    let user: Option<(i64, String, String)> =
+        sqlx::query_as("SELECT id, password_hash, role FROM users WHERE username = ?")
+            .bind(username).fetch_optional(db).await?;
+    let mut ok = None;
+    if let Some((id, stored, role)) = user {
+        let _slot = HASH_SLOTS.acquire().await?;
+        let valid = tokio::task::spawn_blocking(move || {
+            PasswordHash::new(&stored)
+                .map(|p| Argon2::default().verify_password(password.as_bytes(), &p).is_ok())
+                .unwrap_or(false)
+        }).await?;
+        if valid { ok = Some((id, role)); }
+    }
+    let mut fails = FAILS.lock().unwrap();
+    if ok.is_some() {
+        fails.remove(&key);
+    } else {
+        let e = fails.entry(key).or_insert((0, Instant::now()));
+        *e = (e.0 + 1, Instant::now());
+    }
+    Ok(ok)
+}
+
 fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get_all(header::COOKIE).iter()
         .filter_map(|v| v.to_str().ok())
@@ -78,20 +117,9 @@ async fn login(State(db): State<SqlitePool>, h: HeaderMap, Form(f): Form<LoginFo
     if cookie(&h, "login_csrf").as_deref() != Some(f.csrf.as_str()) {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
-    if f.username.len() > 64 || f.password.len() > 128 {
-        return login_view("Username atau password salah.");
-    }
-    let user: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, password_hash, role FROM users WHERE username = ?")
-            .bind(f.username.trim()).fetch_optional(&db).await?;
-    let Some((id, stored, role)) = user else { return login_view("Username atau password salah.") };
-    let password = f.password;
-    let valid = tokio::task::spawn_blocking(move || {
-        PasswordHash::new(&stored)
-            .map(|p| Argon2::default().verify_password(password.as_bytes(), &p).is_ok())
-            .unwrap_or(false)
-    }).await?;
-    if !valid { return login_view("Username atau password salah."); }
+    let Some((id, role)) = verify_login(&db, &f.username, f.password).await? else {
+        return login_view("Username atau password salah, atau terlalu banyak percobaan.");
+    };
 
     sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()").execute(&db).await?;
     let t = token();
@@ -133,8 +161,10 @@ async fn admin(State(db): State<SqlitePool>, h: HeaderMap) -> Res {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let url = env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://marsa.db".into());
     let options = SqliteConnectOptions::from_str(&url)?
-        .create_if_missing(true).foreign_keys(true).journal_mode(SqliteJournalMode::Wal);
-    let db = SqlitePool::connect_with(options).await?;
+        .create_if_missing(true).foreign_keys(true).journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal).busy_timeout(Duration::from_secs(15));
+    let db = SqlitePoolOptions::new().max_connections(16).acquire_timeout(Duration::from_secs(30))
+        .connect_with(options).await?;
     sqlx::migrate!().run(&db).await?;
 
     let admins: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetch_one(&db).await?;
@@ -163,6 +193,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
         .route("/admin", get(admin))
+        .merge(api::routes())
         .merge(ujian::routes())
         .merge(questions::routes())
         .merge(exams::routes())
