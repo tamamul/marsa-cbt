@@ -1,0 +1,15 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mapel & Guru - MARSA CBT</title><link rel="stylesheet" href="/style.css"></head><body>
+<div class="layout"><aside><h2>MARSA CBT</h2><nav><a href="/admin">Dashboard</a><a href="/admin/siswa">Siswa</a><a href="/admin/soal">Bank Soal</a><a href="/admin/ujian">Ujian</a><a href="/admin/hasil">Hasil</a><a href="/admin/monitor">Monitor</a><a href="/admin/impor">Impor</a><a href="/admin/mapel">Mapel &amp; Guru</a></nav></aside><main>
+<h1>Mapel</h1><p role="alert">{{ message }}</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="aksi" value="mapel"><label>Nama mapel<input name="name" maxlength="80" required></label><button>Tambah mapel</button></form>
+<ul>{% for s in subjects %}<li>{{ s.1 }}</li>{% else %}<li>Belum ada mapel.</li>{% endfor %}</ul>
+{% if orphan > 0 %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="aksi" value="pindah"><p>{{ orphan }} soal belum punya mapel.</p><label>Masukkan semuanya ke<select name="subject" required>{% for s in subjects %}<option value="{{ s.0 }}">{{ s.1 }}</option>{% endfor %}</select></label><button>Pindahkan</button></form>{% endif %}
+<h2>Akun guru</h2><p>Username yang sudah ada akan diganti password dan mapelnya.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="aksi" value="guru">
+<label>Username<input name="username" minlength="3" maxlength="64" required autocomplete="off"></label>
+<label>Password<input type="password" name="password" minlength="10" maxlength="128" required autocomplete="new-password"></label>
+{% for s in subjects %}<p><label><input type="checkbox" name="subject" value="{{ s.0 }}">{{ s.1 }}</label></p>{% endfor %}
+<button>Simpan guru</button></form>
+<div class="scroll"><table><tr><th>Username</th><th>Mapel</th><th>Aksi</th></tr>
+{% for t in teachers %}<tr><td>{{ t.1 }}</td><td>{{ t.2 }}</td><td><form method="post" onsubmit="return confirm('Hapus akun guru ini?')"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="aksi" value="hapus_guru"><input type="hidden" name="id" value="{{ t.0 }}"><button>Hapus</button></form></td></tr>{% endfor %}
+</table></div></main></div></body></html>
