@@ -1,4 +1,4 @@
-use crate::{hash, students::admin, AppError, Res};
+use crate::{guru::{exam_scope, staff, subjects}, hash, AppError, Res};
 use askama::Template;
 use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
@@ -11,13 +11,13 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 
 #[derive(sqlx::FromRow)]
-struct Row { name: String, class: String, status: String, answered: i64 }
+struct Row { name: String, class: String, status: String, answered: i64, violations: i64 }
 #[derive(Template)]
 #[template(path = "monitor.html")]
 struct Monitor { exams: Vec<(i64, String, bool)>, classes: Vec<(String, bool)>, statuses: Vec<(&'static str, bool)>, belum: usize, sedang: usize, selesai: usize, rows: Vec<Row> }
 #[derive(Template)]
 #[template(path = "import.html")]
-struct Import { csrf: String, message: String }
+struct Import { csrf: String, message: String, admin: bool, subjects: Vec<(i64, String)> }
 
 pub fn routes() -> Router<SqlitePool> {
     Router::new()
@@ -28,21 +28,24 @@ pub fn routes() -> Router<SqlitePool> {
 }
 
 async fn monitor(State(db): State<SqlitePool>, h: HeaderMap, Query(p): Query<HashMap<String, String>>) -> Res {
-    if let Err(r) = admin(&db, &h).await? { return Ok(r); }
+    let guru = match staff(&db, &h).await? { Ok(s) => s.guru, Err(r) => return Ok(r) };
     let get = |k: &str| p.get(k).cloned().unwrap_or_default();
     let (kelas, status) = (get("kelas"), get("status"));
-    let list: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM exams ORDER BY starts_at DESC").fetch_all(&db).await?;
-    let exam = get("ujian").parse().unwrap_or_else(|_| list.first().map_or(0, |e| e.0));
+    let list: Vec<(i64, String)> = sqlx::query_as(&format!("SELECT id, name FROM exams e WHERE {} ORDER BY starts_at DESC", exam_scope("e", guru))).fetch_all(&db).await?;
+    // Hanya ujian yang ada di daftar, agar guru tidak bisa mengintip lewat URL.
+    let exam = get("ujian").parse().ok().filter(|id| list.iter().any(|e| e.0 == *id))
+        .unwrap_or_else(|| list.first().map_or(0, |e| e.0));
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT s.name, s.class,
             CASE WHEN a.id IS NULL THEN 'Belum' WHEN a.finished_at IS NULL THEN 'Sedang' ELSE 'Selesai' END AS status,
-            (SELECT COUNT(*) FROM student_answers x WHERE x.attempt_id = a.id) AS answered
+            (SELECT COUNT(*) FROM student_answers x WHERE x.attempt_id = a.id) AS answered,
+            (SELECT COUNT(*) FROM violations v WHERE v.attempt_id = a.id) AS violations
          FROM students s LEFT JOIN exam_attempts a ON a.student_id = s.id AND a.exam_id = ?
-         WHERE (? = '' OR s.class = ?)
+         WHERE ? <> 0 AND (? = '' OR s.class = ?)
            AND (NOT EXISTS(SELECT 1 FROM exam_classes c WHERE c.exam_id = ?)
                 OR s.class COLLATE NOCASE IN (SELECT class FROM exam_classes WHERE exam_id = ?))
          ORDER BY s.class, s.name")
-        .bind(exam).bind(&kelas).bind(&kelas).bind(exam).bind(exam).fetch_all(&db).await?;
+        .bind(exam).bind(exam).bind(&kelas).bind(&kelas).bind(exam).bind(exam).fetch_all(&db).await?;
     let count = |v: &str| rows.iter().filter(|r| r.status == v).count();
     let (belum, sedang, selesai) = (count("Belum"), count("Sedang"), count("Selesai"));
     if !status.is_empty() { rows.retain(|r| r.status == status); }
@@ -56,31 +59,42 @@ async fn monitor(State(db): State<SqlitePool>, h: HeaderMap, Query(p): Query<Has
     Ok(Html(page.render()?).into_response())
 }
 
+async fn import_page(db: &SqlitePool, csrf: String, guru: i64, message: String) -> Res {
+    let page = Import { csrf, message, admin: guru == 0, subjects: subjects(db, guru).await? };
+    Ok(Html(page.render()?).into_response())
+}
+
 async fn form(State(db): State<SqlitePool>, h: HeaderMap) -> Res {
-    let csrf = match admin(&db, &h).await? { Ok(c) => c, Err(r) => return Ok(r) };
-    Ok(Html(Import { csrf, message: String::new() }.render()?).into_response())
+    let s = match staff(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
+    import_page(&db, s.csrf, s.guru, String::new()).await
 }
 
 async fn upload(State(db): State<SqlitePool>, h: HeaderMap, Path(kind): Path<String>, mut m: Multipart) -> Res {
-    let csrf = match admin(&db, &h).await? { Ok(c) => c, Err(r) => return Ok(r) };
+    let crate::guru::Staff { csrf, guru } = match staff(&db, &h).await? { Ok(s) => s, Err(r) => return Ok(r) };
+    if guru != 0 && kind != "soal" { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    let mut subject = 0i64;
     let (mut sent, mut data) = (String::new(), Vec::new());
     while let Some(field) = m.next_field().await? {
         match field.name() {
             Some("csrf") => sent = field.text().await?,
             Some("file") => data = field.bytes().await?.to_vec(),
+            Some("mapel") => subject = field.text().await?.parse().unwrap_or(0),
             _ => {}
         }
     }
     if sent != csrf { return Ok(StatusCode::FORBIDDEN.into_response()); }
+    if kind == "soal" && !subjects(&db, guru).await?.iter().any(|(id, _)| *id == subject) {
+        return import_page(&db, csrf, guru, "Pilih mapel untuk soal yang diimpor.".into()).await;
+    }
     let message = match parse(&data) {
         Ok(rows) if rows.is_empty() || rows.len() > 1000 => "File harus berisi 1 sampai 1000 baris data.".into(),
-        Ok(rows) => match import(&db, &kind, rows).await? {
+        Ok(rows) => match import(&db, &kind, rows, subject).await? {
             Ok(n) => format!("{n} data berhasil diimpor."),
             Err(line) => format!("Gagal di baris {line}: periksa isian atau data ganda. Tidak ada yang disimpan."),
         },
         Err(_) => "File tidak terbaca. Pastikan formatnya CSV UTF-8 dan jumlah kolom sama.".into(),
     };
-    Ok(Html(Import { csrf, message }.render()?).into_response())
+    import_page(&db, csrf, guru, message).await
 }
 
 fn parse(data: &[u8]) -> Result<Vec<Vec<String>>, csv::Error> {
@@ -93,7 +107,7 @@ fn parse(data: &[u8]) -> Result<Vec<Vec<String>>, csv::Error> {
 }
 
 /// Ok(jumlah) atau Err(nomor baris bermasalah). Semua disimpan dalam satu transaksi.
-async fn import(db: &SqlitePool, kind: &str, rows: Vec<Vec<String>>) -> Result<Result<usize, usize>, AppError> {
+async fn import(db: &SqlitePool, kind: &str, rows: Vec<Vec<String>>, subject: i64) -> Result<Result<usize, usize>, AppError> {
     let students = kind == "siswa";
     for (i, r) in rows.iter().enumerate() {
         let ok = if students {
@@ -123,9 +137,9 @@ async fn import(db: &SqlitePool, kind: &str, rows: Vec<Vec<String>>) -> Result<R
                 .bind(user.last_insert_rowid()).bind(&r[0]).bind(&r[1]).bind(&r[2]).execute(&mut *tx).await;
             if saved.is_err() { return Ok(Err(i + 2)); }
         } else {
-            sqlx::query("INSERT INTO questions (body,option_a,option_b,option_c,option_d,option_e,answer_key,weight) VALUES (?,?,?,?,?,'',?,?)")
+            sqlx::query("INSERT INTO questions (body,option_a,option_b,option_c,option_d,option_e,answer_key,weight,subject_id) VALUES (?,?,?,?,?,'',?,?,?)")
                 .bind(&r[0]).bind(&r[1]).bind(&r[2]).bind(&r[3]).bind(&r[4])
-                .bind(r[5].to_uppercase()).bind(r[6].replace(',', ".").parse::<f64>().unwrap_or(1.0))
+                .bind(r[5].to_uppercase()).bind(r[6].replace(',', ".").parse::<f64>().unwrap_or(1.0)).bind(subject)
                 .execute(&mut *tx).await?;
         }
     }
