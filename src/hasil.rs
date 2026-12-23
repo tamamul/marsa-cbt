@@ -1,4 +1,4 @@
-use crate::{students::admin, Res};
+use crate::{guru::{exam_scope, staff}, Res};
 use askama::Template;
 use axum::{
     extract::{Path, Query, State},
@@ -20,7 +20,8 @@ struct Detail { position: i64, body: String, answer: String, answer_key: String 
 
 #[derive(Template)]
 #[template(path = "results.html")]
-struct ListPage { q: String, kelas: String, classes: Vec<(String, bool)>, rows: Vec<Row> }
+struct ListPage { q: String, kelas: String, ujian: i64, classes: Vec<(String, bool)>, exams: Vec<(i64, String)>,
+    rows: Vec<Row>, hal: i64, ada_lagi: bool }
 #[derive(Template)]
 #[template(path = "result.html")]
 struct DetailPage { r: Row, details: Vec<Detail> }
@@ -37,12 +38,18 @@ pub fn routes() -> Router<SqlitePool> {
 }
 
 async fn list(State(db): State<SqlitePool>, h: HeaderMap, Query(p): Query<HashMap<String, String>>) -> Res {
-    if let Err(r) = admin(&db, &h).await? { return Ok(r); }
+    let guru = match staff(&db, &h).await? { Ok(s) => s.guru, Err(r) => return Ok(r) };
     let q = p.get("q").cloned().unwrap_or_default();
-    let sql = format!("{SELECT} AND instr(lower(s.name || ' ' || s.nis || ' ' || s.class || ' ' || e.name), lower(?)) > 0 AND (? = '' OR s.class = ?)
-                       ORDER BY a.finished_at DESC");
     let kelas = p.get("kelas").cloned().unwrap_or_default();
-    let rows: Vec<Row> = sqlx::query_as(&sql).bind(&q).bind(&kelas).bind(&kelas).fetch_all(&db).await?;
+    let ujian: i64 = p.get("ujian").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let hal = p.get("hal").and_then(|v| v.parse().ok()).unwrap_or(0i64).clamp(0, 100_000);
+    // CSV selalu berisi semua baris; tampilan web 100 per halaman.
+    let limit = if p.contains_key("unduh") { -1 } else { 101 };
+    let sql = format!("{SELECT} AND instr(lower(s.name || ' ' || s.nis || ' ' || s.class || ' ' || e.name), lower(?1)) > 0
+                       AND (?2 = '' OR s.class = ?2) AND (?3 = 0 OR e.id = ?3) AND {}
+                       ORDER BY a.finished_at DESC, a.id LIMIT ?4 OFFSET ?5", exam_scope("e", guru));
+    let mut rows: Vec<Row> = sqlx::query_as(&sql).bind(&q).bind(&kelas).bind(ujian).bind(limit)
+        .bind(if limit < 0 { 0 } else { hal * 100 }).fetch_all(&db).await?;
     if p.contains_key("unduh") {
         // Pemisah titik koma dan BOM agar langsung rapi di Excel berbahasa Indonesia.
         let cell = |v: &str| {
@@ -58,13 +65,17 @@ async fn list(State(db): State<SqlitePool>, h: HeaderMap, Query(p): Query<HashMa
             (header::CONTENT_DISPOSITION, "attachment; filename=nilai.csv")], csv).into_response());
     }
     let all: Vec<String> = sqlx::query_scalar("SELECT DISTINCT class FROM students ORDER BY class").fetch_all(&db).await?;
+    let ada_lagi = rows.len() > 100;
+    rows.truncate(100);
+    let exams = sqlx::query_as(&format!("SELECT e.id, e.name FROM exams e WHERE {} ORDER BY e.starts_at DESC", exam_scope("e", guru)))
+        .fetch_all(&db).await?;
     let classes = all.into_iter().map(|c| { let on = c == kelas; (c, on) }).collect();
-    Ok(Html(ListPage { q, kelas, classes, rows }.render()?).into_response())
+    Ok(Html(ListPage { q, kelas, ujian, classes, exams, rows, hal, ada_lagi }.render()?).into_response())
 }
 
 async fn detail(State(db): State<SqlitePool>, h: HeaderMap, Path(id): Path<i64>) -> Res {
-    if let Err(r) = admin(&db, &h).await? { return Ok(r); }
-    let row: Option<Row> = sqlx::query_as(&format!("{SELECT} AND a.id = ?")).bind(id).fetch_optional(&db).await?;
+    let guru = match staff(&db, &h).await? { Ok(s) => s.guru, Err(r) => return Ok(r) };
+    let row: Option<Row> = sqlx::query_as(&format!("{SELECT} AND a.id = ? AND {}", exam_scope("e", guru))).bind(id).fetch_optional(&db).await?;
     let Some(r) = row else { return Ok(StatusCode::NOT_FOUND.into_response()) };
     let details = sqlx::query_as(
         "SELECT e.position, q.body, COALESCE(s.answer, '-') AS answer, q.answer_key
